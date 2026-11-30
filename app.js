@@ -1,0 +1,471 @@
+// =============================================================
+//  PWA Inventario POS — MIQUITEC
+//  Escanear → datos → foto (quitar fondo + mejorar) → guardar local → subir al POS
+// =============================================================
+
+const $ = (id) => document.getElementById(id);
+const BG_REMOVAL_URL = "https://cdn.jsdelivr.net/npm/@imgly/background-removal@1/+esm";
+const FOTO_LADO = 800;        // px del lado de la foto final (cuadrada)
+const FOTO_CALIDAD = 0.85;    // calidad WebP/JPEG
+
+// ---------------- Configuración ----------------
+const CFG_KEY = "inv-pos-cfg";
+// Si la app se abre desde el propio POS (…/inventario/), la API está en el mismo servidor
+const urlAuto = location.hostname.endsWith("github.io") || location.protocol === "file:" ? "" : location.origin + "/api";
+const cfgDefault = { url: urlAuto, token: "", user: "", nombreUser: "", get: "/mobile/producto/{codigo}", post: "/mobile/ingreso", usuario: "", auto: true };
+let cfg = { ...cfgDefault, ...JSON.parse(localStorage.getItem(CFG_KEY) || "{}") };
+const guardarCfg = () => localStorage.setItem(CFG_KEY, JSON.stringify(cfg));
+const uuid = () => crypto.randomUUID ? crypto.randomUUID()
+  : "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g, (c) => { const r = Math.random() * 16 | 0; return (c === "x" ? r : (r & 3 | 8)).toString(16); });
+const listo = () => cfg.url && cfg.token;
+
+function cargarCfgUI() {
+  $("c-url").value = cfg.url; $("c-user").value = cfg.user; $("c-get").value = cfg.get;
+  $("c-post").value = cfg.post; $("c-usuario").value = cfg.usuario; $("c-auto").checked = cfg.auto;
+  pintarSesion();
+}
+function pintarSesion() {
+  const ok = !!cfg.token;
+  $("sesion").className = "msg " + (ok ? "o" : "w");
+  $("sesion").textContent = ok ? `Conectado como ${cfg.nombreUser || cfg.user}` : "Sin sesión: los productos se guardan en el celular y puedes exportarlos.";
+  $("btnLogin").classList.toggle("hide", ok); $("btnLogout").classList.toggle("hide", !ok);
+  $("c-pass").parentElement && ($("c-pass").style.display = ok ? "none" : "");
+}
+function leerCfgUI() {
+  cfg = { ...cfg,
+    url: $("c-url").value.trim().replace(/\/+$/, ""), user: $("c-user").value.trim(),
+    get: $("c-get").value.trim() || cfgDefault.get, post: $("c-post").value.trim() || cfgDefault.post,
+    usuario: $("c-usuario").value.trim(), auto: $("c-auto").checked,
+  };
+  guardarCfg();
+}
+const headers = () => (cfg.token ? { Authorization: `Bearer ${cfg.token}` } : {});
+function sesionVencida() {
+  cfg.token = ""; guardarCfg(); pintarSesion();
+  msg("msgSync", "La sesión venció. Ve a Ajustes e inicia sesión de nuevo; los productos siguen guardados.", "w");
+}
+
+// ---------------- IndexedDB ----------------
+let db;
+function abrirDB() {
+  return new Promise((res, rej) => {
+    const r = indexedDB.open("inventario-pos", 1);
+    r.onupgradeneeded = () => {
+      const s = r.result.createObjectStore("productos", { keyPath: "id" });
+      s.createIndex("codigo", "codigo"); s.createIndex("estado", "estado");
+    };
+    r.onsuccess = () => { db = r.result; res(); };
+    r.onerror = () => rej(r.error);
+  });
+}
+function tx(modo, fn) {
+  return new Promise((res, rej) => {
+    const t = db.transaction("productos", modo); const s = t.objectStore("productos");
+    const out = fn(s); t.oncomplete = () => res(out?.result ?? out); t.onerror = () => rej(t.error);
+  });
+}
+const dbPut = (p) => tx("readwrite", (s) => s.put(p));
+const dbDel = (id) => tx("readwrite", (s) => s.delete(id));
+const dbGet = (id) => tx("readonly", (s) => s.get(id));
+const dbAll = () => tx("readonly", (s) => s.getAll());
+async function dbPorCodigo(codigo) {
+  return (await dbAll()).filter((p) => p.codigo === codigo).sort((a, b) => b.fecha - a.fecha)[0];
+}
+
+// ---------------- Mensajes ----------------
+function msg(el, texto, tipo = "i") { $(el).innerHTML = texto ? `<div class="msg ${tipo}">${texto}</div>` : ""; }
+
+// ---------------- Navegación ----------------
+document.querySelectorAll("nav button").forEach((b) =>
+  b.addEventListener("click", () => irA(b.dataset.v)));
+function irA(v) {
+  document.querySelectorAll("nav button").forEach((b) => b.classList.toggle("on", b.dataset.v === v));
+  ["escanear", "lista", "ajustes"].forEach((x) => $("v-" + x).classList.toggle("hide", x !== v));
+  if (v === "lista") pintarLista();
+  if (v !== "escanear") detenerScan();
+}
+
+// ---------------- Red ----------------
+function pintarRed() {
+  $("net").textContent = navigator.onLine ? "● En línea" : "○ Sin conexión";
+  if (navigator.onLine && cfg.auto && listo()) sincronizar(true);
+}
+addEventListener("online", pintarRed); addEventListener("offline", pintarRed);
+
+// ---------------- Escáner ----------------
+let scanner = null, escaneando = false;
+function crearScanner() {
+  const F = Html5QrcodeSupportedFormats;
+  scanner ??= new Html5Qrcode("reader", {
+    verbose: false,
+    formatsToSupport: [F.EAN_13, F.EAN_8, F.UPC_A, F.UPC_E, F.CODE_128, F.CODE_39, F.ITF, F.QR_CODE],
+    experimentalFeatures: { useBarCodeDetectorIfSupported: true },
+  });
+}
+async function iniciarScan() {
+  if (!window.Html5Qrcode) return msg("msgScan", "No se pudo cargar el lector. Abre la app una vez con internet.", "e");
+  crearScanner();
+  // En http (red local sin certificado) el navegador no permite la cámara en vivo: se lee el código desde una foto
+  if (!window.isSecureContext) return $("scanFoto").click();
+  try {
+    await scanner.start({ facingMode: "environment" },
+      { fps: 12, qrbox: (w, h) => ({ width: Math.min(w * 0.85, 320), height: Math.min(h * 0.45, 160) }) },
+      (texto) => { vibrar(); detenerScan(); abrirProducto(texto.trim()); }, () => {});
+    escaneando = true; $("btnScan").classList.add("hide"); $("btnStop").classList.remove("hide");
+    msg("msgScan", "Apunta al código de barras…");
+  } catch (e) {
+    msg("msgScan", "No se pudo abrir la cámara: " + (e?.message || e) + ". Revisa los permisos (la app debe abrirse por https).", "e");
+  }
+}
+async function detenerScan() {
+  if (scanner && escaneando) { try { await scanner.stop(); } catch {} }
+  escaneando = false; $("btnScan").classList.remove("hide"); $("btnStop").classList.add("hide");
+}
+const vibrar = () => navigator.vibrate?.(80);
+$("scanFoto").onchange = async (e) => {
+  const f = e.target.files?.[0]; e.target.value = ""; if (!f) return;
+  msg("msgScan", "Leyendo código de la foto…");
+  try { const t = await scanner.scanFile(f, false); vibrar(); abrirProducto(t.trim()); }
+  catch { msg("msgScan", "No se encontró el código en la foto. Acércate más, con buena luz, o escríbelo a mano.", "w"); }
+};
+$("btnScan").onclick = iniciarScan;
+$("btnStop").onclick = () => { detenerScan(); msg("msgScan", ""); };
+$("btnBuscar").onclick = () => { const c = $("codigoManual").value.trim(); if (c) abrirProducto(c); };
+$("codigoManual").addEventListener("keydown", (e) => { if (e.key === "Enter") $("btnBuscar").click(); });
+
+// ---------------- Producto ----------------
+let actual = null; // { id, existeEnSistema, fotoOriginal, foto }
+
+async function abrirProducto(codigo) {
+  $("codigoManual").value = "";
+  actual = { id: uuid(), codigo, existeEnSistema: false, fotoOriginal: null, foto: null };
+  limpiarForm(); $("f-codigo").value = codigo;
+  msg("msgScan", `Código <b>${codigo}</b> — buscando…`);
+
+  // 1) ¿Ya está registrado en este celular?
+  const local = await dbPorCodigo(codigo);
+  if (local) {
+    llenarForm(local); actual.existeEnSistema = local.existeEnSistema;
+    actual.fotoOriginal = local.fotoOriginal || null; actual.foto = local.foto || null; mostrarFotos();
+    msg("msgScan", `Ya registraste este producto en este celular (${local.estado}). Se creará un nuevo ingreso de cantidad.`, "w");
+  }
+
+  // 2) ¿Existe en el sistema POS?
+  if (listo() && navigator.onLine) {
+    try {
+      const r = await fetch(cfg.url + cfg.get.replace("{codigo}", encodeURIComponent(codigo)), { headers: headers() });
+      if (r.status === 401) { sesionVencida(); throw new Error("sesión vencida"); }
+      if (r.ok) {
+        const d = await r.json(); const p = d.data || d.producto || d;
+        llenarForm({ nombre: p.nombre, categoria: p.categoria, costo: p.precio_costo ?? p.costo, precio: p.precio_venta ?? p.precio });
+        actual.existeEnSistema = true; actual.urlFotoSistema = p.foto_url || p.imagen || null;
+        msg("msgScan", `✔ <b>${p.nombre || codigo}</b> ya existe en el sistema${p.stock != null ? ` (stock actual: ${p.stock})` : ""}. Solo ingresa la cantidad; la foto es opcional.`, "o");
+      } else if (r.status === 404) {
+        if (!local) msg("msgScan", `Producto nuevo: <b>${codigo}</b>. Completa los datos.`, "i");
+      } else throw new Error("HTTP " + r.status);
+    } catch (e) {
+      if (!local) msg("msgScan", `No se pudo consultar el sistema (${e.message}). Puedes registrarlo igual y se subirá después.`, "w");
+    }
+  } else if (!local) {
+    msg("msgScan", `Código <b>${codigo}</b>. ${listo() ? "Sin conexión con el POS: se guardará y subirá después." : "Sin sesión en el POS: se guardará en el celular (inicia sesión en Ajustes para validar y subir)."}`, "i");
+  }
+
+  $("form").classList.remove("hide");
+  setTimeout(() => ($("f-nombre").value ? $("f-cantidad") : $("f-nombre")).focus(), 50);
+  $("form").scrollIntoView({ behavior: "smooth" });
+}
+
+function limpiarForm() {
+  ["f-nombre", "f-categoria", "f-costo", "f-precio"].forEach((i) => ($(i).value = ""));
+  $("f-cantidad").value = 1; $("pv").classList.add("hide"); $("btnReproc").classList.add("hide");
+  $("procWrap").classList.add("hide"); msg("msgForm", ""); $("btnFoto").textContent = "📸 Tomar foto";
+}
+function llenarForm(p) {
+  if (p.nombre) $("f-nombre").value = p.nombre;
+  if (p.categoria) $("f-categoria").value = p.categoria;
+  if (p.costo != null) $("f-costo").value = p.costo;
+  if (p.precio != null) $("f-precio").value = p.precio;
+}
+function mostrarFotos() {
+  if (!actual?.foto) return;
+  $("imgOrig").src = URL.createObjectURL(actual.fotoOriginal || actual.foto);
+  $("imgProc").src = URL.createObjectURL(actual.foto);
+  $("pv").classList.remove("hide"); $("btnReproc").classList.toggle("hide", !actual.fotoOriginal);
+  $("btnFoto").textContent = "📸 Cambiar foto";
+}
+
+$("btnCancelar").onclick = () => { actual = null; $("form").classList.add("hide"); msg("msgScan", ""); window.scrollTo({ top: 0 }); };
+$("btnFoto").onclick = () => $("f-foto").click();
+$("f-foto").onchange = async (e) => {
+  const f = e.target.files?.[0]; e.target.value = ""; if (!f || !actual) return;
+  actual.fotoOriginal = await reducir(f, 1600); await procesarActual();
+};
+$("btnReproc").onclick = () => procesarActual();
+
+async function procesarActual() {
+  const btns = [$("btnGuardar"), $("btnFoto"), $("btnReproc")]; btns.forEach((b) => (b.disabled = true));
+  $("procWrap").classList.remove("hide");
+  try {
+    actual.foto = await ambientarFoto(actual.fotoOriginal, {
+      quitarFondo: $("optFondo").checked, mejorar: $("optMejorar").checked,
+      progreso: (t, p) => { $("procTxt").textContent = t; $("procBar").style.width = Math.round(p * 100) + "%"; },
+    });
+    mostrarFotos(); $("procWrap").classList.add("hide");
+  } catch (err) {
+    console.error(err); actual.foto = actual.fotoOriginal; mostrarFotos();
+    $("procTxt").className = "msg e"; $("procTxt").textContent = "No se pudo procesar la foto (" + (err.message || err) + "). Se guardará la original.";
+  } finally { btns.forEach((b) => (b.disabled = false)); }
+}
+
+$("form").onsubmit = async (e) => {
+  e.preventDefault(); if (!actual) return;
+  const p = {
+    id: actual.id, codigo: actual.codigo,
+    nombre: $("f-nombre").value.trim(), categoria: $("f-categoria").value.trim(),
+    costo: numero($("f-costo").value), precio: numero($("f-precio").value),
+    cantidad: parseInt($("f-cantidad").value, 10) || 0,
+    foto: actual.foto, fotoOriginal: null, // no guardamos la original para ahorrar espacio
+    existeEnSistema: actual.existeEnSistema, usuario: cfg.usuario,
+    estado: "pendiente", error: "", fecha: Date.now(),
+  };
+  if (!p.nombre || p.precio == null) return msg("msgForm", "Nombre y precio de venta son obligatorios.", "e");
+  if (!p.existeEnSistema && !p.foto && !confirm("El producto es nuevo y no tiene foto. ¿Guardar sin foto?")) return;
+  await dbPut(p); vibrar();
+  actual = null; $("form").classList.add("hide"); limpiarForm(); actualizarContadores();
+  msg("msgScan", `✔ <b>${p.nombre}</b> guardado (${p.cantidad} und). Escanea el siguiente.`, "o");
+  window.scrollTo({ top: 0, behavior: "smooth" });
+  if (navigator.onLine && cfg.auto && listo()) sincronizar(true);
+};
+const numero = (v) => (v === "" || v == null ? null : Number(v));
+
+// =============================================================
+//  AMBIENTAR FOTO: quitar fondo + mejorar + encuadrar en blanco
+// =============================================================
+let bgLib = null;
+async function ambientarFoto(blob, { quitarFondo, mejorar, progreso }) {
+  let img = blob;
+  if (quitarFondo) {
+    progreso("Cargando quitafondo (solo la primera vez tarda)…", 0.05);
+    bgLib ??= await import(BG_REMOVAL_URL);
+    img = await bgLib.removeBackground(blob, {
+      model: "isnet_quint8",
+      output: { format: "image/png" },
+      progress: (key, cur, total) => {
+        if (key.startsWith("fetch")) progreso("Descargando modelo de IA…", 0.05 + 0.6 * (cur / total || 0));
+        else progreso("Quitando fondo…", 0.7);
+      },
+    });
+  }
+  progreso(mejorar ? "Mejorando imagen…" : "Encuadrando…", 0.85);
+  const bmp = await createImageBitmap(img);
+  let c = lienzo(bmp.width, bmp.height); let ctx = c.getContext("2d", { willReadFrequently: true });
+  ctx.drawImage(bmp, 0, 0);
+  let datos = ctx.getImageData(0, 0, c.width, c.height);
+
+  // Recorte ajustado al producto (solo si hay transparencia)
+  let caja = { x: 0, y: 0, w: c.width, h: c.height };
+  if (quitarFondo) caja = cajaOpaca(datos) || caja;
+
+  if (mejorar) { autoNiveles(datos); enfocar(datos, 0.35); ctx.putImageData(datos, 0, 0); }
+
+  // Lienzo final cuadrado, fondo blanco, 8% de margen, sombra suave
+  const out = lienzo(FOTO_LADO, FOTO_LADO); const o = out.getContext("2d");
+  o.fillStyle = "#ffffff"; o.fillRect(0, 0, FOTO_LADO, FOTO_LADO);
+  const margen = quitarFondo ? FOTO_LADO * 0.08 : 0;
+  const esc = quitarFondo
+    ? Math.min((FOTO_LADO - 2 * margen) / caja.w, (FOTO_LADO - 2 * margen) / caja.h)
+    : Math.max(FOTO_LADO / caja.w, FOTO_LADO / caja.h); // sin quitar fondo: recorte cuadrado centrado
+  const w = caja.w * esc, h = caja.h * esc, x = (FOTO_LADO - w) / 2, y = (FOTO_LADO - h) / 2;
+  if (quitarFondo) { o.shadowColor = "rgba(0,0,0,.18)"; o.shadowBlur = 24; o.shadowOffsetY = 10; }
+  o.imageSmoothingQuality = "high";
+  o.drawImage(c, caja.x, caja.y, caja.w, caja.h, x, y, w, h);
+  progreso("Listo", 1);
+  return aBlob(out);
+}
+
+function lienzo(w, h) { const c = document.createElement("canvas"); c.width = w; c.height = h; return c; }
+async function aBlob(c) {
+  let b = await new Promise((r) => c.toBlob(r, "image/webp", FOTO_CALIDAD));
+  if (!b || b.type !== "image/webp") b = await new Promise((r) => c.toBlob(r, "image/jpeg", FOTO_CALIDAD));
+  return b;
+}
+async function reducir(file, max) {
+  const bmp = await createImageBitmap(file, { imageOrientation: "from-image" });
+  const k = Math.min(1, max / Math.max(bmp.width, bmp.height));
+  const c = lienzo(Math.round(bmp.width * k), Math.round(bmp.height * k));
+  c.getContext("2d").drawImage(bmp, 0, 0, c.width, c.height);
+  return new Promise((r) => c.toBlob(r, "image/jpeg", 0.92));
+}
+function cajaOpaca({ data, width, height }) {
+  let x0 = width, y0 = height, x1 = -1, y1 = -1;
+  for (let y = 0; y < height; y++) for (let x = 0; x < width; x++)
+    if (data[(y * width + x) * 4 + 3] > 20) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+  return x1 < 0 ? null : { x: x0, y: y0, w: x1 - x0 + 1, h: y1 - y0 + 1 };
+}
+// Ajuste de luz y contraste por luminancia (igual en los 3 canales: no altera los colores)
+function autoNiveles(img) {
+  const d = img.data, hist = new Uint32Array(256); let n = 0;
+  for (let i = 0; i < d.length; i += 4) if (d[i + 3] > 20) { hist[Math.round(0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2])]++; n++; }
+  if (!n) return;
+  const pct = (p) => { let s = 0, t = n * p; for (let v = 0; v < 256; v++) { s += hist[v]; if (s >= t) return v; } return 255; };
+  let lo = pct(0.01), hi = pct(0.99);
+  const gan = Math.min(1.6, 255 / Math.max(hi - lo, 1)); // limita el estiramiento para no exagerar
+  const centro = (lo + hi) / 2;
+  const SAT = 1.1;
+  for (let i = 0; i < d.length; i += 4) {
+    if (d[i + 3] <= 20) continue;
+    let r = (d[i] - centro) * gan + 128, g = (d[i + 1] - centro) * gan + 128, b = (d[i + 2] - centro) * gan + 128;
+    const gris = 0.299 * r + 0.587 * g + 0.114 * b;
+    d[i] = gris + (r - gris) * SAT; d[i + 1] = gris + (g - gris) * SAT; d[i + 2] = gris + (b - gris) * SAT;
+  }
+}
+// Enfoque (unsharp simple con kernel 3x3)
+function enfocar(img, a) {
+  const { width: w, height: h, data: d } = img, src = new Uint8ClampedArray(d), c = 1 + 4 * a;
+  for (let y = 1; y < h - 1; y++) for (let x = 1; x < w - 1; x++) {
+    const i = (y * w + x) * 4; if (src[i + 3] <= 20) continue;
+    for (let k = 0; k < 3; k++)
+      d[i + k] = c * src[i + k] - a * (src[i + k - 4] + src[i + k + 4] + src[i + k - w * 4] + src[i + k + w * 4]);
+  }
+}
+
+// =============================================================
+//  SINCRONIZAR CON EL SISTEMA POS
+// =============================================================
+let sincronizando = false;
+async function sincronizar(silencioso = false) {
+  if (sincronizando) return;
+  if (!listo()) { if (!silencioso) msg("msgSync", "Inicia sesión en Ajustes para subir al POS, o usa Exportar plantilla.", "w"); return; }
+  if (!navigator.onLine) { if (!silencioso) msg("msgSync", "Sin internet. Se subirán cuando vuelva la conexión.", "w"); return; }
+  const pend = (await dbAll()).filter((p) => p.estado !== "subido").sort((a, b) => a.fecha - b.fecha);
+  if (!pend.length) { if (!silencioso) msg("msgSync", "No hay productos pendientes.", "o"); return; }
+  sincronizando = true; $("btnSync").disabled = true; let ok = 0, err = 0;
+  for (const [i, p] of pend.entries()) {
+    msg("msgSync", `Subiendo ${i + 1} de ${pend.length}: ${p.nombre}…`);
+    try {
+      const fd = new FormData();
+      fd.append("id_local", p.id); fd.append("codigo", p.codigo); fd.append("nombre", p.nombre);
+      fd.append("categoria", p.categoria || ""); fd.append("precio_costo", p.costo ?? "");
+      fd.append("precio_venta", p.precio ?? ""); fd.append("cantidad", p.cantidad);
+      fd.append("usuario", p.usuario || ""); fd.append("fecha", new Date(p.fecha).toISOString());
+      if (p.foto) fd.append("foto", p.foto, `${p.codigo}.${p.foto.type === "image/webp" ? "webp" : "jpg"}`);
+      const r = await fetch(cfg.url + cfg.post, { method: "POST", headers: headers(), body: fd });
+      if (r.status === 401) { sesionVencida(); break; }
+      if (!r.ok) { let t = await r.text(); try { t = JSON.parse(t).error || t; } catch {} throw new Error(`${r.status}: ${String(t).slice(0, 140)}`); }
+      p.estado = "subido"; p.error = ""; ok++;
+    } catch (e) { p.estado = "error"; p.error = e.message; err++; }
+    await dbPut(p);
+  }
+  sincronizando = false; $("btnSync").disabled = false; actualizarContadores();
+  if (!$("v-lista").classList.contains("hide")) pintarLista();
+  msg("msgSync", `Subidos: ${ok}${err ? ` · Con error: ${err} (toca un producto para ver el detalle)` : ""}`, err ? "w" : "o");
+}
+$("btnSync").onclick = () => sincronizar(false);
+
+// =============================================================
+//  EXPORTAR A PLANTILLA (ZIP con CSV + carpeta de fotos)
+// =============================================================
+$("btnExport").onclick = async () => {
+  const todos = (await dbAll()).sort((a, b) => a.fecha - b.fecha);
+  if (!todos.length) return msg("msgSync", "No hay productos para exportar.", "w");
+  const esc = (v) => { v = v == null ? "" : String(v); return /[;"\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v; };
+  const filas = [["id_local", "codigo", "nombre", "categoria", "precio_costo", "precio_venta", "cantidad", "foto", "estado", "usuario", "fecha"]];
+  const zip = window.JSZip ? new JSZip() : null;
+  for (const p of todos) {
+    const ext = p.foto?.type === "image/webp" ? "webp" : "jpg";
+    const nombreFoto = p.foto ? `fotos/${p.codigo}.${ext}` : "";
+    if (zip && p.foto) zip.file(nombreFoto, p.foto);
+    filas.push([p.id, p.codigo, p.nombre, p.categoria, p.costo, p.precio, p.cantidad, nombreFoto, p.estado, p.usuario, new Date(p.fecha).toLocaleString("es-CO")]);
+  }
+  // ; como separador y BOM para que Excel en español lo abra bien
+  const csv = "﻿" + filas.map((f) => f.map(esc).join(";")).join("\r\n");
+  const fecha = new Date().toISOString().slice(0, 10);
+  if (zip) {
+    zip.file("inventario.csv", csv);
+    descargar(await zip.generateAsync({ type: "blob" }), `inventario_${fecha}.zip`);
+  } else descargar(new Blob([csv], { type: "text/csv" }), `inventario_${fecha}.csv`);
+  msg("msgSync", `Exportados ${todos.length} productos.`, "o");
+};
+function descargar(blob, nombre) {
+  const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = nombre; a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+}
+
+// =============================================================
+//  LISTA
+// =============================================================
+async function pintarLista() {
+  const q = $("buscar").value.trim().toLowerCase(), f = $("filtro").value;
+  const items = (await dbAll()).sort((a, b) => b.fecha - a.fecha)
+    .filter((p) => (!f || p.estado === f) && (!q || p.nombre.toLowerCase().includes(q) || p.codigo.includes(q)));
+  $("lista").innerHTML = items.length ? "" : `<p style="color:var(--mu);text-align:center">Sin productos</p>`;
+  for (const p of items) {
+    const div = document.createElement("div"); div.className = "item";
+    div.innerHTML = `<img alt="">
+      <div class="t"><b></b><small>${p.codigo} · ${p.cantidad} und · $${(p.precio ?? 0).toLocaleString("es-CO")}</small></div>
+      <span class="tag ${p.estado}">${p.estado}</span>`;
+    div.querySelector("b").textContent = p.nombre;
+    const im = div.querySelector("img"); if (p.foto) im.src = URL.createObjectURL(p.foto); else im.style.visibility = "hidden";
+    div.onclick = () => accionItem(p);
+    $("lista").appendChild(div);
+  }
+}
+async function accionItem(p) {
+  const info = `${p.nombre}\nCódigo: ${p.codigo}\nEstado: ${p.estado}${p.error ? "\nError: " + p.error : ""}\n\n`;
+  if (p.estado === "subido") return alert(info + "Ya está en el sistema.");
+  const op = prompt(info + "Escribe:\n1 = Editar\n2 = Eliminar", "1");
+  if (op === "1") {
+    irA("escanear"); // mismo id: al guardar se sobrescribe; si cancela, no se pierde
+    actual = { id: p.id, codigo: p.codigo, existeEnSistema: p.existeEnSistema, fotoOriginal: p.foto, foto: p.foto };
+    limpiarForm(); $("f-codigo").value = p.codigo; llenarForm(p); $("f-cantidad").value = p.cantidad;
+    mostrarFotos(); $("form").classList.remove("hide"); msg("msgScan", "Editando producto. Guarda para volver a la lista.", "i");
+    actualizarContadores();
+  } else if (op === "2" && confirm("¿Eliminar este producto del celular?")) { await dbDel(p.id); pintarLista(); actualizarContadores(); }
+}
+$("buscar").oninput = pintarLista; $("filtro").onchange = pintarLista;
+
+async function actualizarContadores() {
+  const t = await dbAll(), c = (e) => t.filter((p) => p.estado === e).length;
+  $("sPend").textContent = c("pendiente"); $("sOk").textContent = c("subido"); $("sErr").textContent = c("error");
+  const pend = c("pendiente") + c("error"); $("navPend").textContent = pend ? `(${pend})` : "";
+  const cats = [...new Set(t.map((p) => p.categoria).filter(Boolean))];
+  $("cats").innerHTML = cats.map((x) => `<option value="${x.replace(/"/g, "&quot;")}">`).join("");
+}
+
+// ---------------- Ajustes ----------------
+$("btnGuardarCfg").onclick = () => { leerCfgUI(); msg("msgCfg", "Configuración guardada.", "o"); pintarRed(); };
+$("btnLogin").onclick = async () => {
+  leerCfgUI();
+  if (!cfg.url) return msg("msgCfg", "Escribe la dirección del POS, terminada en /api.", "w");
+  msg("msgCfg", "Conectando…");
+  try {
+    const r = await fetch(cfg.url + "/auth/login", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ username: cfg.user, password: $("c-pass").value }) });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) return msg("msgCfg", d.error || "No se pudo iniciar sesión (HTTP " + r.status + ")", "e");
+    if (!["admin", "superadmin"].includes(d.user?.role)) msg("msgCfg", "Sesión iniciada, pero este usuario no es administrador: el POS no le dejará ingresar inventario.", "w");
+    else msg("msgCfg", "✔ Sesión iniciada.", "o");
+    cfg.token = d.token; cfg.nombreUser = d.user?.name || cfg.user; if (!cfg.usuario) cfg.usuario = cfg.nombreUser;
+    $("c-pass").value = ""; guardarCfg(); cargarCfgUI(); pintarRed();
+  } catch (e) { msg("msgCfg", "No hay conexión con el POS: " + e.message, "e"); }
+};
+$("btnLogout").onclick = () => { cfg.token = ""; guardarCfg(); pintarSesion(); msg("msgCfg", "Sesión cerrada.", "i"); };
+$("btnProbar").onclick = async () => {
+  leerCfgUI(); if (!cfg.url) return msg("msgCfg", "Escribe la dirección del POS.", "w");
+  msg("msgCfg", "Probando…");
+  try {
+    const r = await fetch(cfg.url + "/health");
+    const d = await r.json().catch(() => ({}));
+    msg("msgCfg", d.status === "ok" ? "✔ El POS responde y la base de datos está conectada." : `El POS respondió pero con problema: ${d.detail || r.status}`, d.status === "ok" ? "o" : "w");
+  } catch (e) { msg("msgCfg", "No hay conexión con el POS: " + e.message, "e"); }
+};
+$("btnLimpiar").onclick = async () => {
+  const sub = (await dbAll()).filter((p) => p.estado === "subido");
+  if (!sub.length) return alert("No hay productos subidos para borrar.");
+  if (confirm(`¿Borrar ${sub.length} productos ya subidos de este celular?`)) { for (const p of sub) await dbDel(p.id); actualizarContadores(); alert("Listo."); }
+};
+
+// ---------------- Inicio ----------------
+await abrirDB(); cargarCfgUI(); actualizarContadores(); pintarRed();
+navigator.storage?.persist?.();
+if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js");

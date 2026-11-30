@@ -1,0 +1,160 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0f766e">
+<title>Inventario MIQUIPOS</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"></script>
+<style>
+  :root{--p:#0f766e;--p2:#115e59;--bg:#f4f5f4;--card:#fff;--tx:#1c1917;--mu:#78716c;--ok:#15803d;--wa:#b45309;--er:#b91c1c;--bd:#e7e5e4}
+  *{box-sizing:border-box}
+  body{margin:0;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:var(--bg);color:var(--tx);padding-bottom:76px}
+  header{position:sticky;top:0;z-index:5;background:var(--p);color:#fff;padding:12px 16px;display:flex;align-items:center;gap:10px}
+  header h1{font-size:18px;margin:0;flex:1}
+  .net{font-size:12px;padding:3px 8px;border-radius:99px;background:#ffffff26}
+  main{padding:14px;max-width:640px;margin:0 auto}
+  .card{background:var(--card);border:1px solid var(--bd);border-radius:14px;padding:14px;margin-bottom:12px}
+  h2{font-size:15px;margin:0 0 10px}
+  label{display:block;font-size:13px;color:var(--mu);margin:10px 0 4px}
+  input,select{width:100%;padding:11px 12px;border:1px solid var(--bd);border-radius:10px;font-size:16px;background:#fff}
+  .row{display:flex;gap:10px}.row>*{flex:1}
+  button{font:inherit;border:0;border-radius:10px;padding:12px 14px;font-weight:600;cursor:pointer}
+  .bp{background:var(--p);color:#fff}.bp:active{background:var(--p2)}
+  .bs{background:#e7f3f1;color:var(--p2)}
+  .bd{background:#fde8e8;color:var(--er)}
+  .bw{width:100%}
+  button:disabled{opacity:.5}
+  #reader{width:100%;border-radius:12px;overflow:hidden;background:#000;min-height:0}
+  .chk{display:flex;align-items:center;gap:8px;margin:8px 0;font-size:15px;color:var(--tx)}
+  .chk input{width:20px;height:20px}
+  .pv{display:flex;gap:10px}.pv figure{flex:1;margin:0;text-align:center;font-size:12px;color:var(--mu)}
+  .pv img{width:100%;aspect-ratio:1;object-fit:contain;border-radius:10px;border:1px solid var(--bd);background:repeating-conic-gradient(#eee 0 25%,#fff 0 50%) 0 0/16px 16px}
+  .msg{font-size:13px;padding:8px 10px;border-radius:8px;margin-top:8px}
+  .msg.i{background:#eef6ff;color:#1e40af}.msg.o{background:#e8f6ec;color:var(--ok)}.msg.w{background:#fff4e5;color:var(--wa)}.msg.e{background:#fde8e8;color:var(--er)}
+  .item{display:flex;gap:10px;align-items:center;padding:10px 0;border-bottom:1px solid var(--bd)}
+  .item:last-child{border:0}
+  .item img{width:52px;height:52px;object-fit:contain;border-radius:8px;border:1px solid var(--bd);background:#fff}
+  .item .t{flex:1;min-width:0}.item .t b{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .item .t small{color:var(--mu)}
+  .tag{font-size:11px;padding:3px 7px;border-radius:99px;font-weight:600}
+  .tag.pendiente{background:#fff4e5;color:var(--wa)}.tag.subido{background:#e8f6ec;color:var(--ok)}.tag.error{background:#fde8e8;color:var(--er)}
+  nav{position:fixed;bottom:0;left:0;right:0;background:#fff;border-top:1px solid var(--bd);display:flex;padding-bottom:env(safe-area-inset-bottom)}
+  nav button{flex:1;background:none;border-radius:0;padding:12px 4px;font-size:12px;color:var(--mu);font-weight:600}
+  nav button.on{color:var(--p)}
+  nav span{display:block;font-size:20px}
+  .hide{display:none!important}
+  .bar{height:6px;background:var(--bd);border-radius:9px;overflow:hidden;margin-top:6px}.bar i{display:block;height:100%;background:var(--p);width:0;transition:width .2s}
+  .stats{display:flex;gap:8px;text-align:center}.stats div{flex:1;background:var(--bg);border-radius:10px;padding:8px}.stats b{display:block;font-size:20px}
+  .stats small{color:var(--mu);font-size:11px}
+</style>
+</head>
+<body>
+<header><h1>📦 Inventario MIQUIPOS</h1><span class="net" id="net">…</span></header>
+
+<main>
+  <!-- ===== ESCANEAR ===== -->
+  <section id="v-escanear">
+    <div class="card">
+      <h2>1. Escanear código</h2>
+      <div id="reader"></div>
+      <input type="file" id="scanFoto" accept="image/*" capture="environment" class="hide">
+      <div class="row" style="margin-top:10px">
+        <button class="bp" id="btnScan">📷 Escanear</button>
+        <button class="bs hide" id="btnStop">Detener</button>
+      </div>
+      <label>O escribe el código</label>
+      <div class="row"><input id="codigoManual" inputmode="numeric" placeholder="7701234567890"><button class="bs" id="btnBuscar" style="flex:0 0 auto">Buscar</button></div>
+      <div id="msgScan"></div>
+    </div>
+
+    <form class="card hide" id="form">
+      <h2>2. Datos del producto</h2>
+      <label>Código</label><input id="f-codigo" readonly>
+      <label>Nombre *</label><input id="f-nombre" required placeholder="Ej: Arroz Diana 500 g">
+      <label>Categoría</label><input id="f-categoria" list="cats" placeholder="Ej: Abarrotes"><datalist id="cats"></datalist>
+      <div class="row">
+        <div><label>Precio costo</label><input id="f-costo" type="number" inputmode="decimal" min="0" step="any"></div>
+        <div><label>Precio venta *</label><input id="f-precio" type="number" inputmode="decimal" min="0" step="any" required></div>
+      </div>
+      <label>Cantidad a ingresar *</label><input id="f-cantidad" type="number" inputmode="numeric" min="0" step="1" value="1" required>
+
+      <h2 style="margin-top:16px">3. Foto</h2>
+      <input type="file" id="f-foto" accept="image/*" capture="environment" class="hide">
+      <button type="button" class="bs bw" id="btnFoto">📸 Tomar foto</button>
+      <label class="chk"><input type="checkbox" id="optFondo" checked> Quitar fondo (fondo blanco)</label>
+      <label class="chk"><input type="checkbox" id="optMejorar" checked> Mejorar imagen (luz, color, nitidez)</label>
+      <div id="procWrap" class="hide"><div id="procTxt" class="msg i">Procesando…</div><div class="bar"><i id="procBar"></i></div></div>
+      <div class="pv hide" id="pv" style="margin-top:10px">
+        <figure><img id="imgOrig" alt=""><figcaption>Original</figcaption></figure>
+        <figure><img id="imgProc" alt=""><figcaption>Ambientada</figcaption></figure>
+      </div>
+      <button type="button" class="bs bw hide" id="btnReproc" style="margin-top:8px">↻ Volver a procesar</button>
+
+      <div class="row" style="margin-top:16px">
+        <button type="button" class="bs" id="btnCancelar">Cancelar</button>
+        <button type="submit" class="bp" id="btnGuardar">💾 Guardar</button>
+      </div>
+      <div id="msgForm"></div>
+    </form>
+  </section>
+
+  <!-- ===== LISTA ===== -->
+  <section id="v-lista" class="hide">
+    <div class="card">
+      <div class="stats">
+        <div><b id="sPend">0</b><small>Pendientes</small></div>
+        <div><b id="sOk">0</b><small>Subidos</small></div>
+        <div><b id="sErr">0</b><small>Con error</small></div>
+      </div>
+      <div class="row" style="margin-top:12px">
+        <button class="bp" id="btnSync">⬆ Subir al sistema</button>
+        <button class="bs" id="btnExport">⬇ Exportar plantilla</button>
+      </div>
+      <div id="msgSync"></div>
+    </div>
+    <div class="card">
+      <div class="row"><input id="buscar" placeholder="Buscar por nombre o código"><select id="filtro" style="flex:0 0 120px"><option value="">Todos</option><option>pendiente</option><option>subido</option><option>error</option></select></div>
+      <div id="lista" style="margin-top:6px"></div>
+    </div>
+  </section>
+
+  <!-- ===== AJUSTES ===== -->
+  <section id="v-ajustes" class="hide">
+    <div class="card">
+      <h2>Conexión con MIQUIPOS</h2>
+      <div id="sesion" class="msg w">Sin sesión: los productos se guardan en el celular y puedes exportarlos.</div>
+      <label>Dirección del POS</label><input id="c-url" placeholder="https://pos.minegocio.com/api">
+      <label>Usuario (administrador)</label><input id="c-user" autocomplete="username" autocapitalize="off">
+      <label>Contraseña</label><input id="c-pass" type="password" autocomplete="current-password">
+      <div class="row" style="margin-top:10px"><button class="bp" id="btnLogin">Iniciar sesión</button><button class="bs hide" id="btnLogout">Cerrar sesión</button></div>
+      <label>Nombre de quien registra (opcional)</label><input id="c-usuario" placeholder="Ej: Bodega - Carlos">
+      <label class="chk"><input type="checkbox" id="c-auto" checked> Subir automáticamente cuando haya conexión</label>
+      <details style="margin-top:8px"><summary style="font-size:13px;color:var(--mu)">Avanzado</summary>
+        <label>Ruta para buscar producto</label><input id="c-get" value="/mobile/producto/{codigo}">
+        <label>Ruta para registrar ingreso</label><input id="c-post" value="/mobile/ingreso">
+      </details>
+      <div class="row" style="margin-top:10px"><button class="bs" id="btnProbar">Probar conexión</button><button class="bp" id="btnGuardarCfg">Guardar</button></div>
+      <div id="msgCfg"></div>
+    </div>
+    <div class="card">
+      <h2>Datos del dispositivo</h2>
+      <p style="font-size:13px;color:var(--mu);margin:0 0 10px">Borra solo los productos ya subidos al sistema para liberar espacio.</p>
+      <button class="bd bw" id="btnLimpiar">🗑 Borrar productos subidos</button>
+    </div>
+  </section>
+</main>
+
+<nav>
+  <button class="on" data-v="escanear"><span>📷</span>Escanear</button>
+  <button data-v="lista"><span>📋</span>Registrados <b id="navPend"></b></button>
+  <button data-v="ajustes"><span>⚙️</span>Ajustes</button>
+</nav>
+
+<script type="module" src="app.js"></script>
+</body>
+</html>
