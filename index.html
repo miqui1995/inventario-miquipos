@@ -54,7 +54,7 @@
 </style>
 </head>
 <body>
-<header><h1>📦 Inventario MIQUIPOS</h1><span class="net" id="net">…</span></header>
+<header><h1>📦 Inventario MIQUIPOS</h1><span class="net" id="net">…</span><small style="opacity:.7">v2</small></header>
 
 <main>
   <!-- ===== ESCANEAR ===== -->
@@ -88,7 +88,8 @@
       <button type="button" class="bs bw" id="btnFoto">📸 Tomar foto</button>
       <label class="chk"><input type="checkbox" id="optFondo" checked> Quitar fondo (fondo blanco)</label>
       <label class="chk"><input type="checkbox" id="optMejorar" checked> Mejorar imagen (luz, color, nitidez)</label>
-      <div id="procWrap" class="hide"><div id="procTxt" class="msg i">Procesando…</div><div class="bar"><i id="procBar"></i></div></div>
+      <div id="procWrap" class="hide"><div id="procTxt" class="msg i">Procesando…</div><div class="bar"><i id="procBar"></i></div>
+        <button type="button" class="bs bw hide" id="btnOmitir" style="margin-top:8px">Omitir quitar fondo (usar foto mejorada)</button></div>
       <div class="pv hide" id="pv" style="margin-top:10px">
         <figure><img id="imgOrig" alt=""><figcaption>Original</figcaption></figure>
         <figure><img id="imgProc" alt=""><figcaption>Ambientada</figcaption></figure>
@@ -140,6 +141,12 @@
       </details>
       <div class="row" style="margin-top:10px"><button class="bs" id="btnProbar">Probar conexión</button><button class="bp" id="btnGuardarCfg">Guardar</button></div>
       <div id="msgCfg"></div>
+    </div>
+    <div class="card">
+      <h2>Quitar fondo con IA</h2>
+      <p style="font-size:13px;color:var(--mu);margin:0 0 10px">Descarga una sola vez el modelo (~40 MB, mejor con WiFi). Después quitar fondo es más rápido y funciona sin internet.</p>
+      <button class="bs bw" id="btnIA">⬇ Descargar IA ahora</button>
+      <div id="msgIA"></div>
     </div>
     <div class="card">
       <h2>Datos del dispositivo</h2>

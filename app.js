@@ -198,27 +198,49 @@ $("btnCancelar").onclick = () => { actual = null; $("form").classList.add("hide"
 $("btnFoto").onclick = () => $("f-foto").click();
 $("f-foto").onchange = async (e) => {
   const f = e.target.files?.[0]; e.target.value = ""; if (!f || !actual) return;
-  actual.fotoOriginal = await reducir(f, 1600); await procesarActual();
+  progresoFoto("Leyendo foto…", 0.02);
+  try { actual.fotoOriginal = await reducir(f, 1600); }
+  catch (err) { console.error(err); actual.fotoOriginal = f; }
+  // Muestra la foto de una vez; el procesamiento la reemplaza cuando termine
+  actual.foto = actual.fotoOriginal; mostrarFotos();
+  await procesarActual();
 };
 $("btnReproc").onclick = () => procesarActual();
+$("btnOmitir").onclick = () => procesarActual({ sinFondo: true });
 
-async function procesarActual() {
-  const btns = [$("btnGuardar"), $("btnFoto"), $("btnReproc")]; btns.forEach((b) => (b.disabled = true));
-  $("procWrap").classList.remove("hide");
+let procId = 0, procesando = false;
+const LIMITE_MS = 120000; // si el quitafondo tarda más de 2 min, se usa la foto sin quitar fondo
+function progresoFoto(t, p, tipo = "i") {
+  $("procWrap").classList.remove("hide"); $("procTxt").className = "msg " + tipo;
+  $("procTxt").textContent = t; $("procBar").style.width = Math.round(p * 100) + "%";
+}
+async function procesarActual({ sinFondo = false } = {}) {
+  if (!actual?.fotoOriginal) return;
+  const id = ++procId; procesando = true;
+  const quitarFondo = $("optFondo").checked && !sinFondo, mejorar = $("optMejorar").checked;
+  $("btnOmitir").classList.toggle("hide", !quitarFondo);
   try {
-    actual.foto = await ambientarFoto(actual.fotoOriginal, {
-      quitarFondo: $("optFondo").checked, mejorar: $("optMejorar").checked,
-      progreso: (t, p) => { $("procTxt").textContent = t; $("procBar").style.width = Math.round(p * 100) + "%"; },
+    const trabajo = ambientarFoto(actual.fotoOriginal, {
+      quitarFondo, mejorar, progreso: (t, p) => { if (id === procId) progresoFoto(t, p); },
     });
-    mostrarFotos(); $("procWrap").classList.add("hide");
+    const limite = new Promise((_, rej) => setTimeout(() => rej(new Error("tardó demasiado")), LIMITE_MS));
+    const res = await Promise.race([trabajo, limite]);
+    if (id !== procId) return; // otro proceso más reciente (p. ej. "Omitir")
+    actual.foto = res; mostrarFotos(); $("procWrap").classList.add("hide");
   } catch (err) {
-    console.error(err); actual.foto = actual.fotoOriginal; mostrarFotos();
-    $("procTxt").className = "msg e"; $("procTxt").textContent = "No se pudo procesar la foto (" + (err.message || err) + "). Se guardará la original.";
-  } finally { btns.forEach((b) => (b.disabled = false)); }
+    if (id !== procId) return;
+    console.error(err);
+    if (quitarFondo) { // reintenta solo mejorando, sin quitar fondo
+      progresoFoto("No se pudo quitar el fondo (" + (err.message || err) + "). Se usa la foto mejorada.", 1, "w");
+      try { actual.foto = await ambientarFoto(actual.fotoOriginal, { quitarFondo: false, mejorar, progreso() {} }); } catch { actual.foto = actual.fotoOriginal; }
+      mostrarFotos();
+    } else { actual.foto = actual.fotoOriginal; mostrarFotos(); progresoFoto("No se pudo procesar la foto; se guardará la original.", 1, "w"); }
+  } finally { if (id === procId) { procesando = false; $("btnOmitir").classList.add("hide"); } }
 }
 
 $("form").onsubmit = async (e) => {
   e.preventDefault(); if (!actual) return;
+  if (procesando) { procId++; procesando = false; $("procWrap").classList.add("hide"); } // guarda con la foto que ya tiene
   const p = {
     id: actual.id, codigo: actual.codigo,
     nombre: $("f-nombre").value.trim(), categoria: $("f-categoria").value.trim(),
@@ -245,8 +267,9 @@ let bgLib = null;
 async function ambientarFoto(blob, { quitarFondo, mejorar, progreso }) {
   let img = blob;
   if (quitarFondo) {
-    progreso("Cargando quitafondo (solo la primera vez tarda)…", 0.05);
+    progreso("Descargando el quitafondo (solo la primera vez; mejor con WiFi)…", 0.03);
     bgLib ??= await import(BG_REMOVAL_URL);
+    progreso("Preparando IA…", 0.06);
     img = await bgLib.removeBackground(blob, {
       model: "isnet_quint8",
       output: { format: "image/png" },
@@ -290,7 +313,9 @@ async function aBlob(c) {
   return b;
 }
 async function reducir(file, max) {
-  const bmp = await createImageBitmap(file, { imageOrientation: "from-image" });
+  let bmp;
+  try { bmp = await createImageBitmap(file, { imageOrientation: "from-image" }); }
+  catch { bmp = await createImageBitmap(file); }
   const k = Math.min(1, max / Math.max(bmp.width, bmp.height));
   const c = lienzo(Math.round(bmp.width * k), Math.round(bmp.height * k));
   c.getContext("2d").drawImage(bmp, 0, 0, c.width, c.height);
@@ -463,6 +488,26 @@ $("btnLimpiar").onclick = async () => {
   const sub = (await dbAll()).filter((p) => p.estado === "subido");
   if (!sub.length) return alert("No hay productos subidos para borrar.");
   if (confirm(`¿Borrar ${sub.length} productos ya subidos de este celular?`)) { for (const p of sub) await dbDel(p.id); actualizarContadores(); alert("Listo."); }
+};
+
+// ---------------- Errores visibles (para soporte) ----------------
+function mostrarError(t) {
+  const d = document.createElement("div"); d.className = "msg e"; d.style.cssText = "position:fixed;left:8px;right:8px;bottom:84px;z-index:20";
+  d.textContent = "Error: " + t + " (toca para cerrar)"; d.onclick = () => d.remove(); document.body.appendChild(d);
+}
+addEventListener("error", (e) => mostrarError(e.message || "desconocido"));
+addEventListener("unhandledrejection", (e) => mostrarError(e.reason?.message || String(e.reason)));
+
+$("btnIA").onclick = async () => {
+  const b = $("btnIA"); b.disabled = true; msg("msgIA", "Descargando… no cierres la app.");
+  try {
+    bgLib ??= await import(BG_REMOVAL_URL);
+    const blanco = lienzo(64, 64); const c = blanco.getContext("2d"); c.fillStyle = "#c33"; c.fillRect(16, 16, 32, 32);
+    await bgLib.removeBackground(await aBlob(blanco), { model: "isnet_quint8", output: { format: "image/png" },
+      progress: (k, cur, tot) => { if (k.startsWith("fetch")) msg("msgIA", `Descargando IA… ${Math.round(100 * cur / (tot || 1))}%`); } });
+    msg("msgIA", "✔ IA lista. Quitar fondo ya funciona sin internet.", "o");
+  } catch (e) { msg("msgIA", "No se pudo descargar: " + (e.message || e), "e"); }
+  b.disabled = false;
 };
 
 // ---------------- Inicio ----------------
