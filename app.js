@@ -424,28 +424,114 @@ async function sincronizar(silencioso = false) {
 $("btnSync").onclick = () => sincronizar(false);
 
 // =============================================================
-//  EXPORTAR A PLANTILLA (ZIP con CSV + carpeta de fotos)
+//  EXPORTAR: plantilla Excel de MIQUIPOS (igual a "Descargar plantilla")
+//  y ZIP con la plantilla + fotos + inventario.csv (para importar con fotos)
 // =============================================================
-$("btnExport").onclick = async () => {
-  const todos = (await dbAll()).sort((a, b) => a.fecha - b.fecha);
-  if (!todos.length) return msg("msgSync", "No hay productos para exportar.", "w");
-  const esc = (v) => { v = v == null ? "" : String(v); return /[;"\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v; };
-  const filas = [["id_local", "codigo", "nombre", "categoria", "precio_costo", "precio_venta", "cantidad", "foto", "estado", "usuario", "fecha"]];
-  const zip = window.JSZip ? new JSZip() : null;
-  for (const p of todos) {
-    const ext = p.foto?.type === "image/webp" ? "webp" : "jpg";
-    const nombreFoto = p.foto ? `fotos/${p.codigo}.${ext}` : "";
-    if (zip && p.foto) zip.file(nombreFoto, p.foto);
-    filas.push([p.id, p.codigo, p.nombre, p.categoria, p.costo, p.precio, p.cantidad, nombreFoto, p.estado, p.usuario, new Date(p.fecha).toLocaleString("es-CO")]);
+const COLS = [ // mismas columnas, títulos y anchos que backend/services/excel_products.py
+  ["Código", 15], ["Nombre *", 40], ["Categoría", 20], ["Precio Venta *", 15], ["Costo", 12],
+  ["Stock Inicial", 14], ["Stock Mínimo", 14], ["Unidad (und/kg/l)", 18], ["IVA %", 10], ["Activo (SI/NO)", 16]];
+const NOTA = "Los campos con * son obligatorios. Precio y Costo en números sin puntos de miles ni símbolos ($). Activo: SI o NO. IVA: 0, 5 o 19.";
+
+// Un renglón por código: si se escaneó varias veces, se suman las cantidades y se toman los datos más recientes
+function agruparPorCodigo(lista) {
+  const m = new Map();
+  for (const p of [...lista].sort((a, b) => a.fecha - b.fecha)) {
+    const g = m.get(p.codigo);
+    if (!g) m.set(p.codigo, { ...p, cantidad: p.cantidad || 0 });
+    else Object.assign(g, {
+      nombre: p.nombre || g.nombre, categoria: p.categoria || g.categoria,
+      precio: p.precio ?? g.precio, costo: p.costo ?? g.costo, foto: p.foto || g.foto,
+      cantidad: (g.cantidad || 0) + (p.cantidad || 0),
+    });
   }
-  // ; como separador y BOM para que Excel en español lo abra bien
-  const csv = "﻿" + filas.map((f) => f.map(esc).join(";")).join("\r\n");
-  const fecha = new Date().toISOString().slice(0, 10);
-  if (zip) {
-    zip.file("inventario.csv", csv);
-    descargar(await zip.generateAsync({ type: "blob" }), `inventario_${fecha}.zip`);
-  } else descargar(new Blob([csv], { type: "text/csv" }), `inventario_${fecha}.csv`);
-  msg("msgSync", `Exportados ${todos.length} productos.`, "o");
+  return [...m.values()];
+}
+
+async function crearPlantillaXlsx(productos) {
+  const x = (v) => String(v ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+  const col = (i) => String.fromCharCode(65 + i);
+  const txt = (ref, v, s) => `<c r="${ref}" t="inlineStr" s="${s}"><is><t xml:space="preserve">${x(v)}</t></is></c>`;
+  const num = (ref, v, s) => (v == null || v === "" || isNaN(v)) ? `<c r="${ref}" s="${s}"/>` : `<c r="${ref}" s="${s}"><v>${Number(v)}</v></c>`;
+  let filas = `<row r="1" ht="30" customHeight="1">${COLS.map((c, i) => txt(col(i) + 1, c[0], 1)).join("")}</row>`;
+  filas += `<row r="2" ht="25" customHeight="1">${txt("A2", NOTA, 2)}${COLS.slice(1).map((_, i) => `<c r="${col(i + 1)}2" s="2"/>`).join("")}</row>`;
+  let r = 3;
+  for (const p of productos) {
+    filas += `<row r="${r}">` + [
+      txt("A" + r, p.codigo, 5), txt("B" + r, p.nombre, 3), txt("C" + r, p.categoria || "", 3),
+      num("D" + r, p.precio, 4), num("E" + r, p.costo, 4), num("F" + r, p.cantidad, 3),
+      `<c r="G${r}" s="3"/>`, txt("H" + r, "und", 3), num("I" + r, 0, 3), txt("J" + r, "SI", 3),
+    ].join("") + "</row>";
+    r++;
+  }
+  for (let k = 0; k < 20; k++, r++) filas += `<row r="${r}">${COLS.map((_, i) => `<c r="${col(i)}${r}" s="3"/>`).join("")}</row>`;
+  const hoja = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+<sheetViews><sheetView workbookViewId="0"><pane ySplit="2" topLeftCell="A3" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>
+<cols>${COLS.map((c, i) => `<col min="${i + 1}" max="${i + 1}" width="${c[1]}" customWidth="1"/>`).join("")}</cols>
+<sheetData>${filas}</sheetData><mergeCells count="1"><mergeCell ref="A2:J2"/></mergeCells></worksheet>`;
+  const estilos = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+<numFmts count="1"><numFmt numFmtId="164" formatCode="#,##0.00"/></numFmts>
+<fonts count="3"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><color rgb="FFFFFFFF"/><name val="Calibri"/></font><font><i/><sz val="9"/><color rgb="FF1E40AF"/><name val="Calibri"/></font></fonts>
+<fills count="4"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FF1E40AF"/></patternFill></fill><fill><patternFill patternType="solid"><fgColor rgb="FFEFF6FF"/></patternFill></fill></fills>
+<borders count="2"><border/><border><left style="thin"><color rgb="FFCBD5E1"/></left><right style="thin"><color rgb="FFCBD5E1"/></right><top style="thin"><color rgb="FFCBD5E1"/></top><bottom style="thin"><color rgb="FFCBD5E1"/></bottom></border></borders>
+<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>
+<cellXfs count="6"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>
+<xf fontId="1" fillId="2" borderId="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf>
+<xf fontId="2" fillId="3" applyFont="1" applyFill="1" applyAlignment="1"><alignment horizontal="left" vertical="center" wrapText="1"/></xf>
+<xf borderId="1" applyBorder="1" applyAlignment="1"><alignment vertical="center"/></xf>
+<xf numFmtId="164" borderId="1" applyNumberFormat="1" applyBorder="1" applyAlignment="1"><alignment vertical="center"/></xf>
+<xf numFmtId="49" borderId="1" applyNumberFormat="1" applyBorder="1" applyAlignment="1"><alignment vertical="center"/></xf>
+</cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>`;
+  const z = new JSZip();
+  z.file("[Content_Types].xml", `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/></Types>`);
+  z.file("_rels/.rels", `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>`);
+  z.file("xl/workbook.xml", `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Productos" sheetId="1" r:id="rId1"/></sheets></workbook>`);
+  z.file("xl/_rels/workbook.xml.rels", `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>`);
+  z.file("xl/styles.xml", estilos);
+  z.file("xl/worksheets/sheet1.xml", hoja);
+  return z.generateAsync({ type: "blob", mimeType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
+}
+
+async function productosParaExportar() {
+  const todos = (await dbAll()).sort((a, b) => a.fecha - b.fecha);
+  if (!todos.length) { msg("msgSync", "No hay productos para exportar.", "w"); return null; }
+  if (!window.JSZip) { msg("msgSync", "Falta cargar una librería: abre la app una vez con internet.", "e"); return null; }
+  return todos;
+}
+const hoy = () => new Date().toISOString().slice(0, 10);
+
+$("btnExportXlsx").onclick = async () => {
+  try {
+    const todos = await productosParaExportar(); if (!todos) return;
+    const filas = agruparPorCodigo(todos);
+    descargar(await crearPlantillaXlsx(filas), `plantilla_productos_${hoy()}.xlsx`);
+    msg("msgSync", `Plantilla con ${filas.length} productos. En MIQUIPOS: Productos → Importar → Excel.`, "o");
+  } catch (e) { anotarError("Exportar Excel: " + e.message); msg("msgSync", "No se pudo exportar: " + e.message, "e"); }
+};
+
+$("btnExport").onclick = async () => {
+  try {
+    const todos = await productosParaExportar(); if (!todos) return;
+    const zip = new JSZip(), filas = agruparPorCodigo(todos);
+    // Plantilla Excel (igual a la del POS) + fotos con el código como nombre
+    zip.file("plantilla_productos.xlsx", await crearPlantillaXlsx(filas));
+    for (const p of filas) if (p.foto) zip.file(`fotos/${p.codigo}.${p.foto.type === "image/webp" ? "webp" : "jpg"}`, p.foto);
+    // inventario.csv con un renglón por registro (id_local evita sumar dos veces si se importa de nuevo)
+    const esc = (v) => { v = v == null ? "" : String(v); return /[;"\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v; };
+    const csv = [["id_local", "codigo", "nombre", "categoria", "precio_costo", "precio_venta", "cantidad", "foto", "estado", "usuario", "fecha"]];
+    for (const p of todos) {
+      const foto = p.foto ? `fotos/${p.codigo}.${p.foto.type === "image/webp" ? "webp" : "jpg"}` : "";
+      csv.push([p.id, p.codigo, p.nombre, p.categoria, p.costo, p.precio, p.cantidad, foto, p.estado, p.usuario, new Date(p.fecha).toLocaleString("es-CO")]);
+    }
+    zip.file("inventario.csv", "\uFEFF" + csv.map((f) => f.map(esc).join(";")).join("\r\n"));
+    descargar(await zip.generateAsync({ type: "blob" }), `inventario_${hoy()}.zip`);
+    msg("msgSync", `ZIP con ${filas.length} productos y sus fotos. En MIQUIPOS: Productos → Importar → .zip.`, "o");
+  } catch (e) { anotarError("Exportar ZIP: " + e.message); msg("msgSync", "No se pudo exportar: " + e.message, "e"); }
 };
 function descargar(blob, nombre) {
   const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = nombre; a.click();
