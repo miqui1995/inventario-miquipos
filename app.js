@@ -489,17 +489,15 @@ $("btnLimpiar").onclick = async () => {
   if (confirm(`¿Borrar ${sub.length} productos ya subidos de este celular?`)) { for (const p of sub) await dbDel(p.id); actualizarContadores(); alert("Listo."); }
 };
 
-// ---------------- Errores visibles (para soporte) ----------------
-function mostrarError(t) {
-  const d = document.createElement("div"); d.className = "msg e"; d.style.cssText = "position:fixed;left:8px;right:8px;bottom:84px;z-index:20";
-  d.textContent = "Error: " + t + " (toca para cerrar)"; d.onclick = () => d.remove(); document.body.appendChild(d);
+// ---------------- Diagnóstico (no interrumpe; se ve en Ajustes) ----------------
+const diag = [];
+function anotarError(t) {
+  if (t == null || t === "" || /^(Uncaught )?null$/i.test(String(t)) || t === "Script error.") return;
+  diag.unshift(new Date().toLocaleTimeString("es-CO") + " · " + t); diag.length = Math.min(diag.length, 8);
+  const el = $("diag"); if (el) el.textContent = diag.join("\n");
 }
-// Algunas librerías (lector de códigos) rechazan promesas con null: no es un error real, se ignora
-addEventListener("error", (e) => { if (e.message && e.message !== "Script error.") mostrarError(e.message); });
-addEventListener("unhandledrejection", (e) => {
-  const r = e.reason; if (r == null || r === "") { e.preventDefault(); return; }
-  mostrarError((r.message || String(r)) + (r.stack ? " @ " + String(r.stack).split("\n")[1]?.trim() : ""));
-});
+addEventListener("error", (e) => anotarError(e.message));
+addEventListener("unhandledrejection", (e) => { e.preventDefault(); const r = e.reason; anotarError(r?.message || (r == null ? null : String(r))); });
 
 $("btnIA").onclick = async () => {
   const b = $("btnIA"); b.disabled = true; msg("msgIA", "Descargando… no cierres la app.");
