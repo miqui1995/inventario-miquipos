@@ -60,14 +60,29 @@ function abrirDB() {
 }
 function tx(modo, fn) {
   return new Promise((res, rej) => {
-    const t = db.transaction("productos", modo); const s = t.objectStore("productos");
-    const out = fn(s); t.oncomplete = () => res(out?.result ?? out); t.onerror = () => rej(t.error);
+    let t, out;
+    try { t = db.transaction("productos", modo); out = fn(t.objectStore("productos")); }
+    catch (e) { return rej(e); }
+    const falla = (ev) => rej(out?.error || t.error || ev?.target?.error || new Error("No se pudo guardar en el celular"));
+    if (out) out.onerror = falla;
+    t.oncomplete = () => res(out?.result ?? out); t.onerror = falla; t.onabort = falla;
   });
 }
-const dbPut = (p) => tx("readwrite", (s) => s.put(p));
+// Las fotos se guardan como bytes (ArrayBuffer): algunos navegadores no guardan Blob en IndexedDB
+async function aDisco(p) {
+  const q = { ...p };
+  if (q.foto instanceof Blob) q.foto = { tipo: q.foto.type || "image/jpeg", bytes: await q.foto.arrayBuffer() };
+  delete q.fotoOriginal;
+  return q;
+}
+function deDisco(p) {
+  if (p && p.foto && p.foto.bytes) p.foto = new Blob([p.foto.bytes], { type: p.foto.tipo });
+  return p;
+}
+const dbPut = async (p) => { const q = await aDisco(p); return tx("readwrite", (s) => s.put(q)); };
 const dbDel = (id) => tx("readwrite", (s) => s.delete(id));
-const dbGet = (id) => tx("readonly", (s) => s.get(id));
-const dbAll = () => tx("readonly", (s) => s.getAll());
+const dbGet = async (id) => deDisco(await tx("readonly", (s) => s.get(id)));
+const dbAll = async () => (await tx("readonly", (s) => s.getAll())).map(deDisco);
 async function dbPorCodigo(codigo) {
   return (await dbAll()).filter((p) => p.codigo === codigo).sort((a, b) => b.fecha - a.fecha)[0];
 }
@@ -239,25 +254,47 @@ async function procesarActual({ sinFondo = false } = {}) {
 }
 
 $("form").onsubmit = async (e) => {
-  e.preventDefault(); if (!actual) return;
+  e.preventDefault();
+  try { await guardarProducto(); }
+  catch (err) { console.error(err); anotarError("Guardar: " + (err?.message || err?.name || err));
+    msg("msgForm", "No se pudo guardar: " + (err?.message || err?.name || "error desconocido") + ". Mándale esta captura a soporte.", "e"); }
+};
+async function guardarProducto() {
+  msg("msgForm", "");
+  if (!actual) return msg("msgForm", "Primero escanea o escribe el código del producto.", "e");
   if (procesando) { procId++; procesando = false; $("procWrap").classList.add("hide"); } // guarda con la foto que ya tiene
   const p = {
     id: actual.id, codigo: actual.codigo,
     nombre: $("f-nombre").value.trim(), categoria: $("f-categoria").value.trim(),
     costo: numero($("f-costo").value), precio: numero($("f-precio").value),
-    cantidad: parseInt($("f-cantidad").value, 10) || 0,
+    cantidad: parseInt(String($("f-cantidad").value).replace(/\D/g, ""), 10) || 0,
     foto: actual.foto, fotoOriginal: null, // no guardamos la original para ahorrar espacio
     existeEnSistema: actual.existeEnSistema, usuario: cfg.usuario,
     estado: "pendiente", error: "", fecha: Date.now(),
   };
-  if (!p.nombre || p.precio == null) return msg("msgForm", "Nombre y precio de venta son obligatorios.", "e");
-  await dbPut(p); vibrar();
+  const falta = [];
+  if (!p.nombre) falta.push("nombre");
+  if (p.precio == null || isNaN(p.precio)) falta.push("precio de venta");
+  if (falta.length) { msg("msgForm", "Falta: " + falta.join(" y ") + ".", "e"); $(falta[0] === "nombre" ? "f-nombre" : "f-precio").focus(); return; }
+  if (p.costo != null && isNaN(p.costo)) p.costo = null;
+  $("btnGuardar").disabled = true; $("btnGuardar").textContent = "Guardando…";
+  try { await dbPut(p); } finally { $("btnGuardar").disabled = false; $("btnGuardar").textContent = "💾 Guardar"; }
+  vibrar();
   actual = null; $("form").classList.add("hide"); limpiarForm(); actualizarContadores();
   msg("msgScan", `✔ <b>${p.nombre}</b> guardado (${p.cantidad} und). Escanea el siguiente.`, "o");
   window.scrollTo({ top: 0, behavior: "smooth" });
   if (navigator.onLine && cfg.auto && listo()) sincronizar(true);
-};
-const numero = (v) => (v === "" || v == null ? null : Number(v));
+}
+// Precios a la colombiana: "3.200", "3200", "$ 3.200", "1.500,50", "1500.5"
+function numero(v) {
+  v = String(v ?? "").replace(/[$\s]/g, "");
+  if (!v) return null;
+  if (v.includes(",") && v.includes(".")) v = v.replace(/\./g, "").replace(",", ".");
+  else if (/^\d{1,3}(\.\d{3})+$/.test(v)) v = v.replace(/\./g, "");
+  else if (/^\d{1,3}(,\d{3})+$/.test(v)) v = v.replace(/,/g, "");
+  else v = v.replace(",", ".");
+  const n = Number(v); return isNaN(n) ? NaN : n;
+}
 
 // =============================================================
 //  AMBIENTAR FOTO: quitar fondo + mejorar + encuadrar en blanco

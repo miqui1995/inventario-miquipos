@@ -57,7 +57,7 @@
 </style>
 </head>
 <body>
-<header><h1>📦 Inventario MIQUIPOS</h1><span class="net" id="net">…</span><small style="opacity:.7">v6</small></header>
+<header><h1>📦 Inventario MIQUIPOS</h1><span class="net" id="net">…</span><small style="opacity:.7">v7</small></header>
 
 <main>
   <!-- ===== ESCANEAR ===== -->
@@ -76,16 +76,16 @@
       <div id="msgScan"></div>
     </div>
 
-    <form class="card hide" id="form">
+    <form class="card hide" id="form" novalidate>
       <h2>2. Datos del producto</h2>
       <label>Código</label><input id="f-codigo" readonly>
       <label>Nombre *</label><input id="f-nombre" required placeholder="Ej: Arroz Diana 500 g">
       <label>Categoría</label><input id="f-categoria" list="cats" placeholder="Ej: Abarrotes"><datalist id="cats"></datalist>
       <div class="row">
-        <div><label>Precio costo</label><input id="f-costo" type="number" inputmode="decimal" min="0" step="any"></div>
-        <div><label>Precio venta *</label><input id="f-precio" type="number" inputmode="decimal" min="0" step="any" required></div>
+        <div><label>Precio costo</label><input id="f-costo" inputmode="decimal" placeholder="Ej: 2.500"></div>
+        <div><label>Precio venta *</label><input id="f-precio" inputmode="decimal" placeholder="Ej: 3.200"></div>
       </div>
-      <label>Cantidad a ingresar *</label><input id="f-cantidad" type="number" inputmode="numeric" min="0" step="1" value="1" required>
+      <label>Cantidad a ingresar *</label><input id="f-cantidad" inputmode="numeric" value="1">
 
       <h2 style="margin-top:16px">3. Foto <small style="font-weight:400;color:var(--mu)">(opcional)</small></h2>
       <input type="file" id="f-foto" accept="image/*" capture="environment" class="vh">
