@@ -195,9 +195,9 @@ function mostrarFotos() {
 }
 
 $("btnCancelar").onclick = () => { actual = null; $("form").classList.add("hide"); msg("msgScan", ""); window.scrollTo({ top: 0 }); };
-$("btnFoto").onclick = () => $("f-foto").click();
-$("f-foto").onchange = async (e) => {
-  const f = e.target.files?.[0]; e.target.value = ""; if (!f || !actual) return;
+$("f-foto").onchange = $("f-galeria").onchange = async (e) => {
+  const f = e.target.files?.[0]; e.target.value = ""; if (!f) return;
+  if (!actual) return msg("msgScan", "Primero escanea o escribe el código del producto.", "w");
   progresoFoto("Leyendo foto…", 0.02);
   try { actual.fotoOriginal = await reducir(f, 1600); }
   catch (err) { console.error(err); actual.fotoOriginal = f; }

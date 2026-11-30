@@ -48,13 +48,16 @@
   nav button.on{color:var(--p)}
   nav span{display:block;font-size:20px}
   .hide{display:none!important}
+  /* input de archivo invisible pero "tocable": el label lo abre de forma nativa, sin JavaScript */
+  .vh{position:absolute!important;width:1px;height:1px;opacity:0;overflow:hidden;pointer-events:none}
+  label.btn{display:flex;align-items:center;justify-content:center;margin:0;font-size:15px;font-weight:600;border-radius:10px;padding:12px 14px;cursor:pointer;text-align:center}
   .bar{height:6px;background:var(--bd);border-radius:9px;overflow:hidden;margin-top:6px}.bar i{display:block;height:100%;background:var(--p);width:0;transition:width .2s}
   .stats{display:flex;gap:8px;text-align:center}.stats div{flex:1;background:var(--bg);border-radius:10px;padding:8px}.stats b{display:block;font-size:20px}
   .stats small{color:var(--mu);font-size:11px}
 </style>
 </head>
 <body>
-<header><h1>📦 Inventario MIQUIPOS</h1><span class="net" id="net">…</span><small style="opacity:.7">v2</small></header>
+<header><h1>📦 Inventario MIQUIPOS</h1><span class="net" id="net">…</span><small style="opacity:.7">v3</small></header>
 
 <main>
   <!-- ===== ESCANEAR ===== -->
@@ -62,10 +65,11 @@
     <div class="card">
       <h2>1. Escanear código</h2>
       <div id="reader"></div>
-      <input type="file" id="scanFoto" accept="image/*" capture="environment" class="hide">
+      <input type="file" id="scanFoto" accept="image/*" capture="environment" class="vh">
       <div class="row" style="margin-top:10px">
         <button class="bp" id="btnScan">📷 Escanear</button>
         <button class="bs hide" id="btnStop">Detener</button>
+        <label for="scanFoto" class="btn bs">🖼 Leer de una foto</label>
       </div>
       <label>O escribe el código</label>
       <div class="row"><input id="codigoManual" inputmode="numeric" placeholder="7701234567890"><button class="bs" id="btnBuscar" style="flex:0 0 auto">Buscar</button></div>
@@ -84,8 +88,12 @@
       <label>Cantidad a ingresar *</label><input id="f-cantidad" type="number" inputmode="numeric" min="0" step="1" value="1" required>
 
       <h2 style="margin-top:16px">3. Foto</h2>
-      <input type="file" id="f-foto" accept="image/*" capture="environment" class="hide">
-      <button type="button" class="bs bw" id="btnFoto">📸 Tomar foto</button>
+      <input type="file" id="f-foto" accept="image/*" capture="environment" class="vh">
+      <input type="file" id="f-galeria" accept="image/*" class="vh">
+      <div class="row">
+        <label for="f-foto" class="btn bp" id="btnFoto">📸 Tomar foto</label>
+        <label for="f-galeria" class="btn bs">🖼 Galería</label>
+      </div>
       <label class="chk"><input type="checkbox" id="optFondo" checked> Quitar fondo (fondo blanco)</label>
       <label class="chk"><input type="checkbox" id="optMejorar" checked> Mejorar imagen (luz, color, nitidez)</label>
       <div id="procWrap" class="hide"><div id="procTxt" class="msg i">Procesando…</div><div class="bar"><i id="procBar"></i></div>
