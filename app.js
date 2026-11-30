@@ -495,8 +495,12 @@ function mostrarError(t) {
   const d = document.createElement("div"); d.className = "msg e"; d.style.cssText = "position:fixed;left:8px;right:8px;bottom:84px;z-index:20";
   d.textContent = "Error: " + t + " (toca para cerrar)"; d.onclick = () => d.remove(); document.body.appendChild(d);
 }
-addEventListener("error", (e) => mostrarError(e.message || "desconocido"));
-addEventListener("unhandledrejection", (e) => mostrarError(e.reason?.message || String(e.reason)));
+// Algunas librerías (lector de códigos) rechazan promesas con null: no es un error real, se ignora
+addEventListener("error", (e) => { if (e.message && e.message !== "Script error.") mostrarError(e.message); });
+addEventListener("unhandledrejection", (e) => {
+  const r = e.reason; if (r == null || r === "") { e.preventDefault(); return; }
+  mostrarError((r.message || String(r)) + (r.stack ? " @ " + String(r.stack).split("\n")[1]?.trim() : ""));
+});
 
 $("btnIA").onclick = async () => {
   const b = $("btnIA"); b.disabled = true; msg("msgIA", "Descargando… no cierres la app.");
