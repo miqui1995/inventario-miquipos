@@ -251,7 +251,6 @@ $("form").onsubmit = async (e) => {
     estado: "pendiente", error: "", fecha: Date.now(),
   };
   if (!p.nombre || p.precio == null) return msg("msgForm", "Nombre y precio de venta son obligatorios.", "e");
-  if (!p.existeEnSistema && !p.foto && !confirm("El producto es nuevo y no tiene foto. ¿Guardar sin foto?")) return;
   await dbPut(p); vibrar();
   actual = null; $("form").classList.add("hide"); limpiarForm(); actualizarContadores();
   msg("msgScan", `✔ <b>${p.nombre}</b> guardado (${p.cantidad} und). Escanea el siguiente.`, "o");
