@@ -427,10 +427,10 @@ $("btnSync").onclick = () => sincronizar(false);
 //  EXPORTAR: plantilla Excel de MIQUIPOS (igual a "Descargar plantilla")
 //  y ZIP con la plantilla + fotos + inventario.csv (para importar con fotos)
 // =============================================================
-const COLS = [ // mismas columnas, títulos y anchos que backend/services/excel_products.py
-  ["Código", 15], ["Nombre *", 40], ["Categoría", 20], ["Precio Venta *", 15], ["Costo", 12],
-  ["Stock Inicial", 14], ["Stock Mínimo", 14], ["Unidad (und/kg/l)", 18], ["IVA %", 10], ["Activo (SI/NO)", 16]];
-const NOTA = "Los campos con * son obligatorios. Precio y Costo en números sin puntos de miles ni símbolos ($). Activo: SI o NO. IVA: 0, 5 o 19.";
+const COLS = [ // mismo formato que Eleventa (backend/services/excel_products.py)
+  ["Código", 18], ["Producto", 42], ["P. Costo", 13], ["P. Venta", 13], ["P. Mayoreo", 13], ["Departamento", 22],
+  ["Existencia", 12], ["Inv. Mínimo", 12], ["Inv. Máximo", 12], ["Tipo de Venta", 14],
+  ["Unidad", 10], ["IVA %", 8], ["Usa Inventario", 15]];
 
 // Un renglón por código: si se escaneó varias veces, se suman las cantidades y se toman los datos más recientes
 function agruparPorCodigo(lista) {
@@ -452,33 +452,33 @@ async function crearPlantillaXlsx(productos) {
   const col = (i) => String.fromCharCode(65 + i);
   const txt = (ref, v, s) => `<c r="${ref}" t="inlineStr" s="${s}"><is><t xml:space="preserve">${x(v)}</t></is></c>`;
   const num = (ref, v, s) => (v == null || v === "" || isNaN(v)) ? `<c r="${ref}" s="${s}"/>` : `<c r="${ref}" s="${s}"><v>${Number(v)}</v></c>`;
-  let filas = `<row r="1" ht="30" customHeight="1">${COLS.map((c, i) => txt(col(i) + 1, c[0], 1)).join("")}</row>`;
-  filas += `<row r="2" ht="25" customHeight="1">${txt("A2", NOTA, 2)}${COLS.slice(1).map((_, i) => `<c r="${col(i + 1)}2" s="2"/>`).join("")}</row>`;
-  let r = 3;
+  let filas = `<row r="1" ht="28" customHeight="1">${COLS.map((c, i) => txt(col(i) + 1, c[0], i < 10 ? 1 : 2)).join("")}</row>`;
+  let r = 2;
   for (const p of productos) {
     filas += `<row r="${r}">` + [
-      txt("A" + r, p.codigo, 5), txt("B" + r, p.nombre, 3), txt("C" + r, p.categoria || "", 3),
-      num("D" + r, p.precio, 4), num("E" + r, p.costo, 4), num("F" + r, p.cantidad, 3),
-      `<c r="G${r}" s="3"/>`, txt("H" + r, "und", 3), num("I" + r, 0, 3), txt("J" + r, "SI", 3),
+      txt("A" + r, p.codigo, 5), txt("B" + r, p.nombre, 3), num("C" + r, p.costo, 4), num("D" + r, p.precio, 4),
+      `<c r="E${r}" s="4"/>`, txt("F" + r, p.categoria || "", 3), num("G" + r, p.cantidad, 3),
+      num("H" + r, 0, 3), num("I" + r, 0, 3), txt("J" + r, "UNIDAD", 3),
+      txt("K" + r, "und", 3), num("L" + r, 0, 3), txt("M" + r, "SI", 3),
     ].join("") + "</row>";
     r++;
   }
   for (let k = 0; k < 20; k++, r++) filas += `<row r="${r}">${COLS.map((_, i) => `<c r="${col(i)}${r}" s="3"/>`).join("")}</row>`;
   const hoja = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
-<sheetViews><sheetView workbookViewId="0"><pane ySplit="2" topLeftCell="A3" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>
+<sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>
 <cols>${COLS.map((c, i) => `<col min="${i + 1}" max="${i + 1}" width="${c[1]}" customWidth="1"/>`).join("")}</cols>
-<sheetData>${filas}</sheetData><mergeCells count="1"><mergeCell ref="A2:J2"/></mergeCells></worksheet>`;
+<sheetData>${filas}</sheetData></worksheet>`;
   const estilos = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
-<numFmts count="1"><numFmt numFmtId="164" formatCode="#,##0.00"/></numFmts>
+<numFmts count="1"><numFmt numFmtId="164" formatCode="&quot;$&quot;#,##0"/></numFmts>
 <fonts count="3"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><color rgb="FFFFFFFF"/><name val="Calibri"/></font><font><i/><sz val="9"/><color rgb="FF1E40AF"/><name val="Calibri"/></font></fonts>
-<fills count="4"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FF1E40AF"/></patternFill></fill><fill><patternFill patternType="solid"><fgColor rgb="FFEFF6FF"/></patternFill></fill></fills>
+<fills count="4"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FF1E40AF"/></patternFill></fill><fill><patternFill patternType="solid"><fgColor rgb="FF475569"/></patternFill></fill></fills>
 <borders count="2"><border/><border><left style="thin"><color rgb="FFCBD5E1"/></left><right style="thin"><color rgb="FFCBD5E1"/></right><top style="thin"><color rgb="FFCBD5E1"/></top><bottom style="thin"><color rgb="FFCBD5E1"/></bottom></border></borders>
 <cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>
 <cellXfs count="6"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>
 <xf fontId="1" fillId="2" borderId="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf>
-<xf fontId="2" fillId="3" applyFont="1" applyFill="1" applyAlignment="1"><alignment horizontal="left" vertical="center" wrapText="1"/></xf>
+<xf fontId="1" fillId="3" borderId="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf>
 <xf borderId="1" applyBorder="1" applyAlignment="1"><alignment vertical="center"/></xf>
 <xf numFmtId="164" borderId="1" applyNumberFormat="1" applyBorder="1" applyAlignment="1"><alignment vertical="center"/></xf>
 <xf numFmtId="49" borderId="1" applyNumberFormat="1" applyBorder="1" applyAlignment="1"><alignment vertical="center"/></xf>
@@ -510,7 +510,7 @@ $("btnExportXlsx").onclick = async () => {
     const todos = await productosParaExportar(); if (!todos) return;
     const filas = agruparPorCodigo(todos);
     descargar(await crearPlantillaXlsx(filas), `plantilla_productos_${hoy()}.xlsx`);
-    msg("msgSync", `Plantilla con ${filas.length} productos. En MIQUIPOS: Productos → Importar → Excel.`, "o");
+    msg("msgSync", `Plantilla con ${filas.length} productos (formato Eleventa). En MIQUIPOS: Productos → Importar → Excel.`, "o");
   } catch (e) { anotarError("Exportar Excel: " + e.message); msg("msgSync", "No se pudo exportar: " + e.message, "e"); }
 };
 

@@ -1,5 +1,5 @@
 // Service worker: app usable sin internet (archivos propios + librerías + modelo de IA en caché)
-const VERSION = "inv-pos-v8";
+const VERSION = "inv-pos-v9";
 const SHELL = ["./", "index.html", "app.js", "manifest.webmanifest", "icon-192.png", "icon-512.png"];
 const CDN = ["unpkg.com", "cdn.jsdelivr.net", "staticimgly.com"];
 
